@@ -2,6 +2,7 @@ import { MODULE_BY_KEY } from '@/data/modules'
 import { allRows, listRows, resetRows, saveRows } from '@/data/local-store'
 import type { ActionResult, EntryRow, ModuleMeta, OverviewResult, PageResult } from '@/data/types'
 import { domainFor } from '@/domain'
+import { buildCsv } from '@/data/csv'
 
 // 会写进数据的「往回走」动作：命中就把这条记录标成异常态，看板上能一眼看出来。
 const NEGATIVE_ACTIONS = ['撤回', '撤销', '作废', '拒绝', '驳回', '停用', '忽略', '下线', '回滚']
@@ -84,28 +85,25 @@ export function resetModule(key: string): PageResult {
   return listEntries(key)
 }
 
-function csvCell(value: unknown): string {
-  let text = value === null || value === undefined ? '' : String(value)
-  if (/^[=+@-]/.test(text)) text = `'${text}`
-  return `"${text.replace(/"/g, '""')}"`
-}
-
 export function exportEntries(
   key: string,
   filters: Record<string, string> = {},
 ): { filename: string; content: string } {
   const meta = moduleMeta(key)
-  const header = ['id', ...meta.fields, 'status']
-  const lines = [header.map(csvCell).join(',')]
-  for (const row of filterRows(listRows(key), filters)) {
-    lines.push([row.id, ...meta.fields.map((field) => row[field] ?? ''), row.status].map(csvCell).join(','))
-  }
-  return { filename: `${meta.key}.csv`, content: `\uFEFF${lines.join('\n')}` }
+  // \u6587\u4EF6\u540D\u3001\u8868\u5934\u987A\u5E8F\u3001UTF-8 BOM \u4E0E CSV \u8F6C\u4E49\u5168\u90E8\u8D70\u5171\u7528\u5199\u6CD5\uFF1B
+  // \u590D\u8BBF\u6E05\u5355\u683C\u5F0F\u5951\u7EA6\uFF08domain/revisit/contract\uFF09\u590D\u7528\u540C\u4E00\u5957\u89C4\u5219\uFF0C\u8F93\u51FA\u4FDD\u6301\u4E0D\u53D8\u3002
+  const columns = ['id', ...meta.fields, 'status']
+  const rows = filterRows(listRows(key), filters).map((row) => [
+    row.id,
+    ...meta.fields.map((field) => row[field] ?? ''),
+    row.status,
+  ])
+  return { filename: `${meta.key}.csv`, content: buildCsv(columns, rows) }
 }
 
-export function downloadEntries(key: string, filters: Record<string, string> = {}): void {
-  const { filename, content } = exportEntries(key, filters)
-  const blob = new Blob([content], { type: 'text/csv;charset=utf-8' })
+/** \u89E6\u53D1\u6D4F\u89C8\u5668\u4E0B\u8F7D\u4E00\u4EFD\u6587\u672C\u4EF6\uFF08CSV \u7EDF\u4E00 utf-8\uFF1BBOM \u5DF2\u5305\u542B\u5728 content \u5185\uFF09\u3002 */
+export function downloadTextFile(filename: string, content: string, mime = 'text/csv;charset=utf-8'): void {
+  const blob = new Blob([content], { type: mime })
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url
@@ -114,6 +112,11 @@ export function downloadEntries(key: string, filters: Record<string, string> = {
   anchor.click()
   document.body.removeChild(anchor)
   URL.revokeObjectURL(url)
+}
+
+export function downloadEntries(key: string, filters: Record<string, string> = {}): void {
+  const { filename, content } = exportEntries(key, filters)
+  downloadTextFile(filename, content)
 }
 
 export function loadOverview(): OverviewResult {

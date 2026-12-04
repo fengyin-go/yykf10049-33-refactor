@@ -13,8 +13,13 @@
 .
 ├── frontend/                 Vue 3 + Vite + TypeScript 前端（唯一运行单元）
 │   ├── src/views/WorkbenchView.vue|tsx  全部模块共享工作台
+│   ├── src/views/RevisitView.vue         点位复访待办 / 逐件复核 / 已办回执
 │   ├── src/domain/           每个模块独立数据计算与状态逻辑
+│   │   └── revisit/contract.ts           复访清单格式契约（内容生成与纯规则）
 │   ├── src/api/local-service.ts   本地数据服务：列表、筛选、动作流转、导出
+│   ├── src/api/revisit-service.ts 复访出件 / 复核 / 配套 / 确认 / 回执编排
+│   ├── src/data/csv.ts            唯一一份 CSV 转义 / 回读 / BOM / 指纹写法
+│   ├── src/data/revisit-store.ts  复访出件登记、待办、资料、回执持久化
 │   ├── src/data/             模块元数据 / 示例数据 / localStorage 持久化
 │   └── vite.config.ts        dev server 配置（open: false，无 /api 代理）
 ├── .gitignore
@@ -72,3 +77,25 @@ npm run build
 - 状态流转由 `local-service.ts` 统一落盘，模块级字段校验和动作规则在
   `frontend/src/domain/<模块>.ts`，共享页面不写业务判断。
 - 想回到初始数据：清掉浏览器里 `field-sampler:entries` 这一项，或调用 `resetModule(模块)`。
+
+## 复访清单格式契约（路线记录 / 采样点位）
+
+路线记录（`route`）与采样点位（`location`）的复访清单共用同一份格式契约：
+
+- CSV 转义、拼装、回读、指纹只写在 `frontend/src/data/csv.ts` 一份；
+  既有 `exportEntries` 与复访契约都走这里，转义结果与历史输出逐字节一致。
+- 文件名沿用既有规则 `<moduleKey>.csv`（`route.csv` / `location.csv`），
+  表头顺序沿用 `id, ...模块字段, status`，文件带 UTF-8 BOM，表格软件可直接打开。
+- 内容生成在 `frontend/src/domain/revisit/contract.ts`（纯函数，只产出文本与规则结果）；
+  出件编排（版本登记、旧版取代、同步点位复访待办、下载）在
+  `frontend/src/api/revisit-service.ts`，内容生成与出件拆开。
+- 复访业务状态（出件登记、待办、已领资料复核、已办回执）持久化在
+  `localStorage` 的 `field-sampler:revisit` 键，与业务记录键 `field-sampler:entries` 分开。
+- 页面入口是侧边栏「复访待办」（路由 `/revisit`，视图 `frontend/src/views/RevisitView.vue`）：
+  点位经办对已领的 route.csv / location.csv 逐件复核——空件不能登为已确认；
+  正文出件后被手工改动会标出逐格差异且不能凭以办理；旧版与出件处的登记更正分别留痕，
+  旧件失效需先换件；路线与点位按配对编号（如 R4）配套核对、勾选明确确认后才发出原复访，
+  同一配对只办一笔复访并生成可按「领取清单 / 采用坐标」查回的已办回执。
+- 两页独立出件时文件只包含本模块自己的业务行与字段；回执中的采用坐标只取自一份已核验清单，
+  不拼接两份坐标。浏览器控制台另挂有 `window.__fieldSamplerRevisit` 程序化入口，
+  供场景编排与脚本复核使用。

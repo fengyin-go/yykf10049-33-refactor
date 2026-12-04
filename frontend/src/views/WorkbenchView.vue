@@ -12,6 +12,16 @@
         <button class="btn" data-testid="export" type="button" @click="exportRows">
           导出{{ meta.name }}清单
         </button>
+        <button
+          v-if="isRevisitModule"
+          class="btn revisit-issue-btn"
+          data-testid="revisit-issue"
+          type="button"
+          :disabled="issuing"
+          @click="issueRevisitChecklist"
+        >
+          {{ issuing ? '出件中…' : '复访清单出件（同步点位待办）' }}
+        </button>
       </div>
     </header>
 
@@ -88,7 +98,13 @@
 
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
-      <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
+      <span class="foot-messages">
+        <RouterLink v-if="isRevisitModule" class="link revisit-todo-link" data-testid="goto-revisit" to="/revisit">
+          打开点位复访待办 →
+        </RouterLink>
+        <span v-if="infoMessage" class="success-text" data-testid="revisit-issue-message">{{ infoMessage }}</span>
+        <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
+      </span>
     </footer>
   </section>
 </template>
@@ -99,17 +115,23 @@ import { computed, onMounted, ref } from 'vue'
 import {
   createEntry,
   downloadEntries,
+  downloadTextFile,
   listEntries,
   moduleMeta,
   runAction as applyAction,
 } from '@/api/local-service'
+import { issueChecklist } from '@/api/revisit-service'
+import { isRevisitModuleKey } from '@/domain/revisit/contract'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
+const isRevisitModule = isRevisitModuleKey(props.moduleKey)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
+const infoMessage = ref('')
+const issuing = ref(false)
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
@@ -141,6 +163,25 @@ async function exportRows() {
     await downloadEntries(meta.key, filters.value)
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '导出失败'
+  }
+}
+
+async function issueRevisitChecklist() {
+  if (issuing.value) return
+  issuing.value = true
+  errorMessage.value = ''
+  infoMessage.value = ''
+  try {
+    // 内容生成走复访清单格式契约（与普通导出同一份 CSV 规则）；
+    // 出件登记与待办同步在服务层完成，随后把同一份文本交给浏览器下载。
+    const result = issueChecklist(meta.key, filters.value)
+    if (!result.ok || !result.data) throw new Error(result.message)
+    downloadTextFile(result.data.artifact.filename, result.data.artifact.content)
+    infoMessage.value = result.message
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '复访清单出件失败'
+  } finally {
+    issuing.value = false
   }
 }
 
